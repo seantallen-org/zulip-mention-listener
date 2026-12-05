@@ -47,6 +47,7 @@ if __name__ == "__main__":
         "test_certificate_must_match_host",
         "test_default_ca_file_from_environment",
         "test_shutdown_before_enrollment",
+        "test_claude_switch_discards_the_previous_queue",
         "test_session_profiles_and_shutdown_during_poll",
     )
     suite = unittest.TestSuite(ExecutableContract(name) for name in cases)

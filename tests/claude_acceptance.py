@@ -292,6 +292,13 @@ def acceptance(directory, temporary, command):
                         raise AssertionError(f"{bot} received a duplicate or misdirected notice for {link}")
             if any(link in observed for link in missing):
                 raise AssertionError(f"{bot} received a stale mention")
+        fresh = Session(command, env, work, str(uuid.uuid4()), False, cleanup)
+        fresh.master.write(("/resume " + ids["bravo"] + "\r").encode())
+        ready(sessions["bravo"], "bravo")
+        fresh.master.write(("/resume " + ids["alpha"] + "\r").encode())
+        ready(sessions["alpha"], "alpha")
+        fresh.stop()
+        print("Passed interactive resume from an unenrolled conversation")
         print("Passed Claude session isolation, busy delivery, exit, SIGKILL and resume")
 
 

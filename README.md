@@ -70,7 +70,7 @@ Use an interactive Claude Code installation. Configure the separate `zulip-enrol
    Zulip mention: https://chat.example.org/#narrow/id/631
    ```
 
-The plugin waits for enrollment, then registers for new messages. To listen again after exit, resume the same Claude session with the same plugin directory. Each run starts with a new Zulip event queue. Messages from before registration stay in Zulip.
+The plugin waits for enrollment, then registers for new messages. When you switch conversations with `/resume`, the listener uses the enrollment for the resumed conversation. If that conversation has no enrollment, the listener waits for one. To listen again after exit, start Claude with the same plugin directory and resume the saved conversation. Each run starts with a new Zulip event queue. Messages from before registration stay in Zulip.
 
 ### Codex
 

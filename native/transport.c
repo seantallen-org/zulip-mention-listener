@@ -35,6 +35,16 @@ static CURLcode configure_tls(CURL *curl, void *context, void *unused)
   return CURLE_OK;
 }
 
+int zml_bound(void);
+int zml_bind_changed(void);
+
+static int binding_progress(void *unused, curl_off_t a, curl_off_t b,
+                            curl_off_t c, curl_off_t d)
+{
+  (void)unused; (void)a; (void)b; (void)c; (void)d;
+  return zml_bind_changed();
+}
+
 int zml_request(const char *url, const char *auth, const char *ca,
                 const char *form, int read_bad_request, write_body append, void *body)
 {
@@ -45,6 +55,10 @@ int zml_request(const char *url, const char *auth, const char *ca,
   if (!headers) goto done;
 #define SET(option, value) \
   do { if (curl_easy_setopt(curl, option, value) != CURLE_OK) goto done; } while (0)
+  if (zml_bound()) {
+    SET(CURLOPT_XFERINFOFUNCTION, binding_progress);
+    SET(CURLOPT_NOPROGRESS, 0L);
+  }
   SET(CURLOPT_URL, url);
   SET(CURLOPT_PROTOCOLS_STR, "https");
   const char *proxy = getenv("https_proxy");

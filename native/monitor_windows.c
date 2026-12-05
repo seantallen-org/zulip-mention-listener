@@ -33,7 +33,7 @@ struct pipe_local_information {
   ULONG state, end;
 };
 
-enum { FilePipeLocalInformationClass = 24, PipeDisconnected = 1, PipeClosing = 4 };
+enum { FilePipeLocalInformationClass = 24, PipeDisconnected = 1, PipeConnected = 3, PipeClosing = 4 };
 
 static int pipe_connected(HANDLE handle)
 {
@@ -45,6 +45,19 @@ static int pipe_connected(HANDLE handle)
       status == STATUS_PIPE_BROKEN) return 0;
   if (status < 0) return -1;
   return pipe.state != PipeDisconnected && pipe.state != PipeClosing;
+}
+
+int zml_pipe_try_write(const char *line, DWORD size)
+{
+  HANDLE handle = GetStdHandle(STD_OUTPUT_HANDLE);
+  DWORD mode = PIPE_NOWAIT;
+  if (!SetNamedPipeHandleState(handle, &mode, NULL, NULL)) return -1;
+  DWORD written;
+  if (WriteFile(handle, line, size, &written, NULL))
+    return written == size ? 1 : (written == 0 ? 0 : -1);
+  DWORD error = GetLastError();
+  if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED) _exit(0);
+  return error == ERROR_NO_DATA ? 0 : -1;
 }
 
 static unsigned __stdcall watch_stdout(void *handle)

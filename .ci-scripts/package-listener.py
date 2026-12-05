@@ -12,7 +12,7 @@ def package(target, version):
         binaries = root / "bin"
         binaries.mkdir(parents=True)
         shutil.copy2("LICENSE", root)
-        for metadata in (Path(".claude-plugin/plugin.json"), Path("monitors/monitors.json")):
+        for metadata in (Path(".claude-plugin/plugin.json"), Path("monitors/monitors.json"), Path("hooks/hooks.json")):
             (root / metadata.parent).mkdir()
             shutil.copy2(metadata, root / metadata)
 
@@ -23,14 +23,18 @@ def package(target, version):
             shutil.copy2(native / f"{name}.exe", binaries)
             for dll in native.glob("*.dll"):
                 shutil.copy2(dll, binaries)
-            monitor_file = root / "monitors/monitors.json"
-            monitors = json.loads(monitor_file.read_text())
-            monitor, = monitors
             executable = f'"${{CLAUDE_PLUGIN_ROOT}}/bin/{name}"'
-            if monitor["command"].count(executable) != 1:
-                raise ValueError("Cannot locate the listener in the Claude monitor command")
-            monitor["command"] = monitor["command"].replace(executable, executable[:-1] + '.exe"')
-            monitor_file.write_text(json.dumps(monitors, indent=2) + "\n")
+            for metadata in ("monitors/monitors.json", "hooks/hooks.json"):
+                path = root / metadata
+                config = json.loads(path.read_text())
+                commands = config if isinstance(config, list) else [
+                    hook for groups in config["hooks"].values() for group in groups for hook in group["hooks"]
+                ]
+                for entry in commands:
+                    if entry["command"].count(executable) != 1:
+                        raise ValueError(f"Cannot locate the listener in {metadata}")
+                    entry["command"] = entry["command"].replace(executable, executable[:-1] + '.exe"')
+                path.write_text(json.dumps(config, indent=2) + "\n")
         else:
             linux = target.startswith("linux-")
             shutil.copy2((Path("build/musl") if linux else Path("bin")) / name, binaries)

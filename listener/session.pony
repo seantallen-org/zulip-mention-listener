@@ -45,6 +45,7 @@ type _Endpoint is
 
 actor _Session
   let _env: Env
+  let _binding: (_ClaudeBinding | None)
   let _path: String
   let _auth: FileAuth
   let _monitor: Bool
@@ -60,7 +61,13 @@ actor _Session
   var _history: (_History | None) = None
   var _cursor: I64 = -1
 
-  new create(env: Env, path: String, monitor: Bool) =>
+  new create(
+    env: Env,
+    path: String,
+    monitor: Bool,
+    binding: (_ClaudeBinding | None) = None)
+  =>
+    _binding = binding
     _env = env
     _auth = FileAuth(env.root)
     _path = path
@@ -68,6 +75,7 @@ actor _Session
     step()
 
   be step() =>
+    if _changed() then return end
     let profile =
       match _profile
       | let p: _Profile => p
@@ -125,6 +133,7 @@ actor _Session
       | _Poll | let h: _History => true
       else false end
     (let status, let body) = _Transport(profile, target, form, read_bad_request)
+    if _changed() then return end
     match \exhaustive\ status
     | _Interrupted => _retry()
     | let failure: _Failure => _fail(failure.message)
@@ -301,18 +310,45 @@ actor _Session
     end
     _later(_backoff.retry(minimum))
 
+  fun _changed(): Bool =>
+    match _binding
+    | let b: _ClaudeBinding if @zml_bind_changed() != 0 =>
+      _timers.dispose()
+      b.select_session()
+      true
+    else false end
+
+  be wait_again(seconds: F64) =>
+    if not _changed() then _later(seconds) end
+
   fun _later(seconds: F64) =>
+    if (_binding isnt None) and (seconds > 0.25) then
+      _timers(Timer(recover iso _Wake(this, seconds - 0.25) end, 250_000_000))
+      return
+    end
     _timers(Timer(recover iso _Wake(this) end, (seconds * 1e9).u64()))
 
   fun _fail(message: String) =>
     _timers.dispose()
-    _Stop(_env, message, _monitor)
+    match _binding
+    | let b: _ClaudeBinding =>
+      _Output.status(message)
+      _Output.notice("Zulip mention listener stopped. " + message)
+      b.wait_for_switch()
+    else _Stop(_env, message, _monitor) end
 
 class _Wake is TimerNotify
   let _session: _Session
+  let _remaining: F64
 
-  new iso create(session: _Session) => _session = session
-  fun ref apply(timer: Timer, count: U64): Bool => _session.step(); false
+  new iso create(session: _Session, remaining: F64 = 0) =>
+    _session = session
+    _remaining = remaining
+
+  fun ref apply(timer: Timer, count: U64): Bool =>
+    if _remaining > 0 then _session.wait_again(_remaining)
+    else _session.step() end
+    false
 
 primitive _Number
   fun apply(value: JSONValue, minimum: I64): I64 ? =>
@@ -383,3 +419,32 @@ primitive _TextIs
     match value
     | let s: String => s == text
     else false end
+
+actor _ClaudeBinding
+  let _env: Env
+  let _sessions: String
+  let _timers: Timers = Timers
+
+  new create(env: Env, sessions: String) =>
+    _env = env
+    _sessions = sessions
+    select_session()
+
+  be select_session() =>
+    let digest = String.copy_cstring(@zml_bind_select())
+    if digest.size() == 0 then wait_for_switch()
+    else _Session(_env, _sessions + digest + "/zuliprc", true, this) end
+
+  be wait_for_switch() =>
+    _timers(Timer(recover iso _BindingWake(this) end, 250_000_000))
+
+  be check() =>
+    if @zml_bind_changed() != 0 then select_session()
+    else wait_for_switch() end
+
+class _BindingWake is TimerNotify
+  let _binding: _ClaudeBinding
+
+  new iso create(binding: _ClaudeBinding) => _binding = binding
+
+  fun ref apply(timer: Timer, count: U64): Bool => _binding.check(); false

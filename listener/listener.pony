@@ -2,6 +2,12 @@
 Read Zulip events and write notices for the enrolled session.
 """
 use "crypto"
+use "files"
+use @zml_bind_open[I32](dir: Pointer[U8] tag, owner: Pointer[U8] tag)
+use @zml_bind_set[I32](digest: Pointer[U8] tag, start: I32)
+use @zml_bind_select[Pointer[U8]]()
+use @zml_bind_changed[I32]()
+use @zml_binding_stale[I32](name: Pointer[U8] tag)
 
 use @zml_default_home[Pointer[U8]]()
 use @zml_handle_interrupt[None]()
@@ -31,7 +37,9 @@ primitive Listener
         let token = args(i)?
         let sep = try token.find("=")? else token.size().isize() end
         let name: String = token.substring(0, sep)
-        let option = _option(name)?
+        let option =
+          if (name == "--claude-start") or (name == "--claude-end") then name
+          else _option(name)? end
         if option == "--help" then
           if sep < token.size().isize() then error end
           _Output.notice(
@@ -45,7 +53,7 @@ primitive Listener
         end
         if (mode.size() > 0) and (mode != option) then error end
         mode = option
-        if mode == "--claude" then
+        if mode.at("--claude") then
           if sep < token.size().isize() then error end
         elseif sep < token.size().isize() then
           argument = token.substring(sep + 1)
@@ -63,12 +71,13 @@ primitive Listener
         _Session(env, argument, false)
         return
       end
-      if @zml_watch_stdout() != 0 then
+      let hook = (mode == "--claude-start") or (mode == "--claude-end")
+      if not hook and (@zml_watch_stdout() != 0) then
         _Stop(env, "Cannot monitor the session output pipe.", true)
         return
       end
       let id =
-        if mode == "--claude" then
+        if mode.at("--claude") then
           if _var(env, "CODEX_THREAD_ID").size() > 0 then
             _Stop(
               env,
@@ -89,7 +98,8 @@ primitive Listener
         _Stop(env, "Cannot locate the session's home directory.", true)
         return
       end
-      let digest = SHA256(mode.substring(2) + ":" + id)?
+      let harness = if mode.at("--claude") then "claude" else "codex" end
+      let digest = SHA256(harness + ":" + id)?
       let hex: String =
         recover val
           let s = String(64)
@@ -99,6 +109,35 @@ primitive Listener
           end
           s
         end
+      let owner = _var(env, "CLAUDE_PID")
+      if mode.at("--claude") and (owner.size() > 0) then
+        let dir: String = home + "/.config/pony-zulip/claude-monitors"
+        if not FilePath(FileAuth(env.root), dir).mkdir() or
+          (@zml_bind_open(dir.cstring(), owner.cstring()) == 0)
+        then
+          _Stop(env, "Cannot open the Claude session binding.", false)
+          return
+        end
+        if hook then
+          let start: I32 = if mode == "--claude-start" then 1 else 0 end
+          if @zml_bind_set(hex.cstring(), start) == 0 then
+            _Stop(env, "Cannot update the Claude session binding.", false)
+          end
+        else
+          try
+            with directory = Directory(FilePath(FileAuth(env.root), dir))? do
+              for name in directory.entries()?.values() do
+                if @zml_binding_stale(name.cstring()) != 0 then
+                  directory.remove(name)
+                end
+              end
+            end
+          end
+          _ClaudeBinding(env, home + "/.config/pony-zulip/sessions/")
+        end
+        return
+      end
+      if hook then return end
       let path: String =
         home + "/.config/pony-zulip/sessions/" + hex + "/zuliprc"
       _Session(env, path, true)

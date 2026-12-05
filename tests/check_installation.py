@@ -27,6 +27,15 @@ def check(shell, archive):
                                 capture_output=True, text=True, timeout=15)
         assert result.returncode == 1 and "session ID" in result.stdout, (result.stdout, result.stderr)
 
+        hook_env = dict(env, HOME=destination, USERPROFILE=destination,
+                        CLAUDE_PID=str(os.getpid()), CLAUDE_CODE_SESSION_ID="installation-check")
+        hooks = json.loads((root / "hooks/hooks.json").read_text())["hooks"]
+        for event in ("SessionStart", "SessionEnd"):
+            for group in hooks[event]:
+                for hook in group["hooks"]:
+                    subprocess.run([shell, "-c", hook["command"]], cwd=destination,
+                                   env=hook_env, check=True, timeout=10)
+
         if sys.platform.startswith("linux"):
             command = [sys.executable, "-m", "unittest", "discover", "-s", str(tests), "-v"]
         else:

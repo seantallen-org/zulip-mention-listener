@@ -47,7 +47,9 @@ const char *zml_default_home(void)
 }
 #endif
 
-void zml_line(int diagnostic, const char *text)
+int zml_bind_notice(const char *text);
+
+void zml_write_line(int diagnostic, const char *text)
 {
   FILE *stream = diagnostic ? stderr : stdout;
   if (fprintf(stream, "%s\n", text) < 0 || fflush(stream) == EOF) {
@@ -62,4 +64,10 @@ void zml_line(int diagnostic, const char *text)
     fflush(stderr);
     _exit(1);
   }
+}
+
+void zml_line(int diagnostic, const char *text)
+{
+  if (!diagnostic && zml_bind_notice(text)) return;
+  zml_write_line(diagnostic, text);
 }

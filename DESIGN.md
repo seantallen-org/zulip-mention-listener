@@ -4,7 +4,7 @@ The executable starts in `cmd/`. The Pony code in `listener/` reads the profile,
 
 ## Session and profile
 
-Claude Code starts one monitor per session from [the monitor configuration](monitors/monitors.json). The monitor runs `bin/zulip-mention-listener --claude`. The enrollment helper and the listener independently locate the same profile. Both take the SHA-256 digest of the UTF-8 string `claude:<session-id>` and use its lowercase hexadecimal form in the path below.
+Claude Code starts one monitor per interactive Claude process from [the monitor configuration](monitors/monitors.json). The monitor runs `bin/zulip-mention-listener --claude`. The plugin’s session hooks record the active conversation for that process. The monitor discards its pending request and registers a fresh queue when the active conversation changes. The enrollment helper and the listener independently locate the same profile. Both take the SHA-256 digest of the UTF-8 string `claude:<session-id>` and use its lowercase hexadecimal form in the path below.
 
 ```text
 ~/.config/pony-zulip/sessions/<digest>/zuliprc

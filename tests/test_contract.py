@@ -114,6 +114,109 @@ class ExecutableContract(ScriptedZulip):
                         release.set()
                 profile.unlink()
 
+    def test_claude_switch_discards_the_previous_queue(self):
+        home = self.folder / "claude-switch"
+        sid = "enrolled"
+        env = dict(os.environ, HOME=str(home), USERPROFILE=str(home),
+                   CLAUDE_PID=str(os.getpid()), CLAUDE_CODE_SESSION_ID=sid)
+        env.pop("CODEX_THREAD_ID", None)
+        digest = hashlib.sha256(f"claude:{sid}".encode()).hexdigest()
+        profile = home / ".config/pony-zulip/sessions" / digest / "zuliprc"
+        profile.parent.mkdir(parents=True)
+        write_profile(profile, self.site, ca=self.cert)
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def held_poll():
+            entered.set()
+            release.wait(10)
+            return 200, {"events": [message_event(message_id=901)]}
+
+        def hook(action, session):
+            subprocess.run([EXECUTABLE, "--claude-" + action],
+                           env=dict(env, CLAUDE_CODE_SESSION_ID=session),
+                           check=True, capture_output=True, timeout=4)
+
+        register = [(200, {"is_bot": True, "user_id": 21}),
+                    (200, {"queue_id": "q", "last_event_id": -1})]
+        self.server.actions = [*register, held_poll, *register,
+                               (200, {"events": [message_event(message_id=902)]})]
+        hook("start", sid)
+        with subprocess.Popen([EXECUTABLE, "--claude"], env=env,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+            try:
+                self.assertTrue(entered.wait(6))
+                hook("end", sid)
+                hook("start", "other")
+                hook("start", sid)
+                hook("end", "other")
+                hook("start", sid)
+                release.set()
+                lines = []
+                def read_output():
+                    for line in process.stdout:
+                        lines.append(line.decode())
+                        if "HTTP 418" in lines[-1]:
+                            break
+                reader = threading.Thread(target=read_output, daemon=True)
+                reader.start()
+                reader.join(8)
+                if reader.is_alive() or process.poll() is not None:
+                    process.kill()
+                    process.wait()
+                    self.fail(f"Missing terminal notice: {lines}, {process.stderr.read()!r}")
+                self.assertEqual([s.strip() for s in lines if s.startswith("Zulip mention:")],
+                                 [f"Zulip mention: {self.site}/#narrow/id/902"])
+            finally:
+                release.set()
+                process.kill()
+                process.wait()
+
+    def test_claude_switch_while_output_is_full(self):
+        if os.name == "nt":
+            self.skipTest("requires a POSIX nonblocking pipe")
+        home = self.folder / "full-output"
+        env = dict(os.environ, HOME=str(home), CLAUDE_PID=str(os.getpid()),
+                   CLAUDE_CODE_SESSION_ID="full-output")
+        env.pop("CODEX_THREAD_ID", None)
+        digest = hashlib.sha256(b"claude:full-output").hexdigest()
+        profile = home / ".config/pony-zulip/sessions" / digest / "zuliprc"
+        profile.parent.mkdir(parents=True)
+        write_profile(profile, self.site, ca=self.cert)
+        issued = threading.Event()
+
+        def deliver():
+            issued.set()
+            return 200, {"events": [message_event(message_id=901)]}
+
+        self.server.actions = [(200, {"is_bot": True, "user_id": 21}),
+                               (200, {"queue_id": "q", "last_event_id": -1}), deliver]
+        read_fd, write_fd = os.pipe()
+        self.addCleanup(os.close, read_fd)
+        self.addCleanup(os.close, write_fd)
+        os.set_blocking(write_fd, False)
+        for chunk in (b"x" * 4096, b"x"):
+            try:
+                while os.write(write_fd, chunk):
+                    pass
+            except BlockingIOError:
+                pass
+        subprocess.run([EXECUTABLE, "--claude-start"], env=env, check=True, timeout=4)
+        with subprocess.Popen([EXECUTABLE, "--claude"], env=env, stdout=write_fd,
+                              stderr=subprocess.PIPE) as process:
+            try:
+                self.assertTrue(issued.wait(6))
+                subprocess.run([EXECUTABLE, "--claude-end"], env=env, check=True, timeout=4)
+                os.set_blocking(read_fd, False)
+                try:
+                    while data := os.read(read_fd, 4096):
+                        self.assertEqual(data, b"x" * len(data))
+                except BlockingIOError:
+                    pass
+            finally:
+                process.kill()
+                process.wait()
+
     def test_channel_filter_and_notice_format(self):
         contents = [PERSONAL + PERSONAL, GROUP, PERSONAL.replace("21", "210"),
                     PERSONAL.replace("user-mention", "silent user-mention") + GROUP,
